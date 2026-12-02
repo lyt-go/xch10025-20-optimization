@@ -78,7 +78,7 @@ const nodeLabels: Record<string, string> = {
   species_register: '物种登记', tracking_device: '追踪设备',
   location_record: '位置记录', migration_track: '迁徙路线',
   rescue_record: '救护记录', genetic_sample: '遗传样本',
-  population_census: '种群普查', patrol_record: '巡护记录',
+  population_census: '种群普查', patrol_record: '巡护记录', follow_up: '待跟进处置',
   threat_assessment: '威胁评估', public_education: '公众宣教',
   equipment_mgmt: '装备管理', behavior_observe: '行为观测',
   habitat_survey: '栖息地调查', photo_archive: '影像档案',
@@ -106,7 +106,7 @@ async function loadData() {
 
     // 构建上下游关系
     const mods = new Set<string>()
-    for (const l of data.links) mods.add(...l.nodes)
+    for (const l of data.links) for (const node of l.nodes) mods.add(node)
     const snapList: Snap[] = []
     for (const mod of mods) {
       const up: string[] = []

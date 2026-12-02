@@ -21,6 +21,16 @@ def require_service(module: str):
     return service
 
 
+# 关系型模块的查看入口：待跟进处置只按现场事件办理，不在本模块字段上流转状态。
+def follow_up_view(module: str, entry_id: int) -> dict[str, Any] | None:
+    if module != "patrol_record":
+        return None
+    from app.services.follow_up import follow_up_service
+
+    detail = follow_up_service.patrol_detail(entry_id)
+    return None if detail is None else {"module": module, "entry_id": entry_id, **detail}
+
+
 @router.get("/{module}", response_model=PageResult[dict])
 def list_entries(
     module: str,
@@ -79,6 +89,9 @@ def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     entry = service.get_entry(entry_id)
     if entry is None:
         raise HTTPException(status_code=404, detail=f"{service.ENTITY} {entry_id} 不存在或已归档")
+    review = follow_up_view(module, entry_id)
+    if review is not None:
+        entry = {**entry, "待跟进事件": review.get("event"), "待补证事项": review.get("待补证事项")}
     return entry
 
 

@@ -52,8 +52,11 @@ class Store:
         ).fetchone()
         return json.loads(row[0]) if row else []
 
+    # 待跟进处置是巡护链上的办理视图，挂在巡护事件下，不计入 18 个业务模块。
+    VIRTUAL_MODULES = {"follow_up"}
+
     def module_names(self):
-        return sorted(SEED_ROWS)
+        return sorted(name for name in SEED_ROWS if name not in self.VIRTUAL_MODULES)
 
     def rows(self, module):
         active = self.active.get()

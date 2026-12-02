@@ -7,7 +7,16 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import {
+  confirmWarningFromAssessment,
+  listFollowUps,
+  loadAssessmentReview,
+  loadFollowUp,
+  loadPatrolReview,
+} from '@/api/follow-up'
 import type { EntryRow } from '@/data/types'
+import type { FollowUpEvent } from '@/data/follow-up-types'
+import type { FollowUpReviewResult } from '@/data/follow-up-types'
 
 export const availableRoles = ['张凤龙', '李雪茹', '陈小东', '王国栋', '刘洋', '扎西']
 
@@ -111,6 +120,16 @@ export function useWorkbench(moduleKey: () => string) {
   const createWarnings = ref<Record<string, string>>({})
   const expandedRow = ref<EntryRow | null>(null)
   const currentRole = ref('')
+  const events = ref<FollowUpEvent[]>([])
+  const eventTotal = ref(0)
+  const activeEvent = ref<FollowUpEvent | null>(null)
+  const reviewDetail = ref<FollowUpReviewResult['detail'] | null>(null)
+  const warningSegment = ref('')
+  const warningMessage = ref('')
+
+  function isFollowUp(): boolean {
+    return moduleKey() === 'follow_up'
+  }
 
   const canCreate = computed(() => {
     if (!currentRole.value) return true
@@ -119,19 +138,30 @@ export function useWorkbench(moduleKey: () => string) {
 
   const crossRefs = computed(() => linkMap[moduleKey()] || [])
 
-  const stats = computed(() => [
-    { label: meta.value.metrics[0], value: total.value },
-    { label: meta.value.metrics[1], value: rows.value.filter((row) => row.status === meta.value.statuses[1]).length },
-    {
-      label: meta.value.metrics[2],
-      value: rows.value.filter((row) => row.status === meta.value.statuses[0]).length,
-    },
-  ])
+  const stats = computed(() => {
+    if (isFollowUp()) {
+      return [
+        { label: meta.value.metrics[0], value: eventTotal.value },
+        { label: meta.value.metrics[1], value: events.value.filter((e) => e.状态 === '需跟进').length },
+        { label: meta.value.metrics[2], value: events.value.filter((e) => e.报告已更新).length },
+      ]
+    }
+    return [
+      { label: meta.value.metrics[0], value: total.value },
+      { label: meta.value.metrics[1], value: rows.value.filter((row) => row.status === meta.value.statuses[1]).length },
+      {
+        label: meta.value.metrics[2],
+        value: rows.value.filter((row) => row.status === meta.value.statuses[0]).length,
+      },
+    ]
+  })
 
   const statusSummary = computed(() =>
     meta.value.statuses.map((status) => ({
       status,
-      count: rows.value.filter((row) => String(row.status) === status).length,
+      count: isFollowUp()
+        ? events.value.filter((e) => String(e.状态) === status).length
+        : rows.value.filter((row) => String(row.status) === status).length,
     })),
   )
 
@@ -196,6 +226,18 @@ export function useWorkbench(moduleKey: () => string) {
   async function reload() {
     const current = ++requestNumber
     errorMessage.value = ''
+    if (isFollowUp()) {
+      try {
+        const keyword = filters.value['巡护路线'] ?? ''
+        const payload = await listFollowUps(keyword)
+        if (current !== requestNumber) return
+        events.value = payload.items
+        eventTotal.value = payload.total
+      } catch (error) {
+        if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '待跟进列表读取失败'
+      }
+      return
+    }
     try {
       const payload = await listEntries(meta.value.key, filters.value)
       if (current !== requestNumber) return
@@ -209,6 +251,73 @@ export function useWorkbench(moduleKey: () => string) {
   function resetFilters() {
     filters.value = {}
     void reload()
+  }
+
+  async function openEvent(event: FollowUpEvent) {
+    errorMessage.value = ''
+    try {
+      activeEvent.value = await loadFollowUp(event.事件编号)
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '事件详情读取失败'
+    }
+  }
+
+  async function openReview(row: EntryRow) {
+    errorMessage.value = ''
+    warningMessage.value = ''
+    warningSegment.value = ''
+    try {
+      const result = meta.value.key === 'patrol_record'
+        ? await loadPatrolReview(Number(row.id))
+        : await loadAssessmentReview(Number(row.id))
+      reviewDetail.value = result.found ? result.detail : null
+      if (!result.found) errorMessage.value = '该记录暂无事件回查数据'
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '详情回查失败'
+    }
+  }
+
+  function closeReview() {
+    reviewDetail.value = null
+    warningMessage.value = ''
+  }
+
+  async function openLinkedEvent(row: EntryRow) {
+    const eventRef = row['事件'] ?? row['事件编号']
+    if (!eventRef) {
+      errorMessage.value = '该巡护记录未关联待跟进事件'
+      return
+    }
+    try {
+      activeEvent.value = await loadFollowUp(String(eventRef))
+    } catch (error) {
+      errorMessage.value = error instanceof Error ? error.message : '事件详情读取失败'
+    }
+  }
+
+  async function confirmWarning() {
+    if (!reviewDetail.value?.event || !warningSegment.value) return
+    warningMessage.value = ''
+    try {
+      const result = await confirmWarningFromAssessment(
+        Number(reviewDetail.value.assessment?.id),
+        warningSegment.value,
+        reviewDetail.value.event.事件编号,
+      )
+      warningMessage.value = result.message
+      if (result.ok) {
+        const refreshed = await loadAssessmentReview(Number(reviewDetail.value.assessment?.id))
+        if (refreshed.found) reviewDetail.value = refreshed.detail
+      }
+    } catch (error) {
+      warningMessage.value = error instanceof Error ? error.message : '确认临时警示失败'
+    }
+  }
+
+  async function onFollowUpChanged(entry?: FollowUpEvent | null) {
+    if (entry) activeEvent.value = entry
+    else if (activeEvent.value) activeEvent.value = await loadFollowUp(activeEvent.value.事件编号)
+    await reload()
   }
 
   async function exportRows() {
@@ -289,5 +398,17 @@ export function useWorkbench(moduleKey: () => string) {
     submitCreate,
     runAction,
     reload,
+    events,
+    eventTotal,
+    activeEvent,
+    openEvent,
+    onFollowUpChanged,
+    reviewDetail,
+    warningSegment,
+    warningMessage,
+    openReview,
+    closeReview,
+    openLinkedEvent,
+    confirmWarning,
   }
 }

@@ -218,6 +218,18 @@ export const MODULES: ModuleMeta[] = [
     actionTargets: {"提交报告": "已提交", "审核通过": "已审核", "发布报告": "已发布"},
     metrics: ["报告总数", "已发布报告", "编制中报告"],
   },
+  {
+    key: "follow_up",
+    name: "待跟进处置",
+    entity: "待跟进事件",
+    desc: "值班员按路线名称找到待跟进事件，再按事件定位区段和现场材料；历史办结事件只能回查，不能作为本次补证。",
+    fields: ["事件编号", "现场", "巡护路线", "区段", "状态"],
+    statuses: ["需跟进", "办理中", "已办结"],
+    actions: ["提交临时处置凭据", "评估采用", "确认临时警示", "办理剩余封控", "确认全段待跟进结束"],
+    hold: null,
+    actionTargets: {},
+    metrics: ["事件总数", "待跟进事件", "已更新报告"],
+  },
 ]
 
 export const MODULE_BY_KEY: Map<string, ModuleMeta> = new Map(

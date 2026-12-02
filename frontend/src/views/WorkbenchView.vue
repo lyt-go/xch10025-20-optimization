@@ -6,7 +6,7 @@
         <p class="page-desc">{{ meta.desc }}</p>
       </div>
       <div class="page-actions">
-        <select v-model="currentRole" class="role-select">
+        <select v-model="currentRole" class="role-select" :aria-label="`当前角色`">
           <option value="">全部角色</option>
           <option v-for="r in availableRoles" :key="r" :value="r">{{ r }}</option>
         </select>
@@ -42,11 +42,17 @@
     </p>
 
     <form class="filter-bar" @submit.prevent="reload">
-      <label v-for="field in filterFields" :key="field" class="filter-item">
-        <span>{{ field }}</span>
-        <input v-model="filters[field]" :data-testid="`filter-${field}`" :placeholder="`按${field}检索`" />
+      <label v-if="meta.key === 'follow_up'" class="filter-item">
+        <span>路线名称</span>
+        <input v-model="filters['巡护路线']" data-testid="filter-巡护路线" placeholder="按路线名称检索" />
       </label>
-      <label class="filter-item">
+      <template v-else>
+        <label v-for="field in filterFields" :key="field" class="filter-item">
+          <span>{{ field }}</span>
+          <input v-model="filters[field]" :data-testid="`filter-${field}`" :placeholder="`按${field}检索`" />
+        </label>
+      </template>
+      <label class="filter-item" v-if="meta.key !== 'follow_up'">
         <span>状态筛选</span>
         <select v-model="filters.status" data-testid="filter-status">
           <option value="">全部状态</option>
@@ -57,7 +63,58 @@
       <button class="btn ghost" data-testid="reset" type="button" @click="resetFilters">重置条件</button>
     </form>
 
-    <div class="table-scroll"><table class="data-table">
+    <!-- 待跟进：按现场事件定位，列表同时展示区段与事件 -->
+    <div v-if="meta.key === 'follow_up'" class="table-scroll"><table class="data-table">
+      <thead>
+        <tr>
+          <th>事件</th>
+          <th>现场</th>
+          <th>路线名称</th>
+          <th>区段</th>
+          <th>巡护人员</th>
+          <th>状态</th>
+          <th>报告更新</th>
+          <th>处置单</th>
+          <th>办理</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr
+          v-for="event in events"
+          :key="String(event.事件编号)"
+          :data-testid="`event-${event.事件编号}`"
+          :data-event="String(event.事件编号)"
+          :class="{ 'row-abnormal': event.状态 === '需跟进', 'row-pending': event.状态 !== '已办结' }"
+        >
+          <td>
+            <button class="link" type="button" :data-testid="`open-${event.事件编号}`" @click="openEvent(event)">
+              {{ event.事件编号 }}
+            </button>
+          </td>
+          <td>{{ event.现场 }}<span v-if="event.历史办结" class="tag-history">历史</span></td>
+          <td>{{ event.路线名称 }}</td>
+          <td>{{ event.区段 }}</td>
+          <td>{{ event.巡护人员 }}</td>
+          <td><span class="status-badge" :class="`status-${String(event.状态).replace(/\s/g, '-')}`">{{ event.状态 }}</span></td>
+          <td data-testid="report-updated">{{ event.报告已更新 ? '报告已更新' : '报告未更新' }}</td>
+          <td>{{ event.处置单号 || '—' }}</td>
+          <td class="row-actions">
+            <button
+              class="link"
+              type="button"
+              :data-testid="`continue-${event.事件编号}`"
+              :disabled="!event.可继续办理"
+              @click="openEvent(event)"
+            >{{ event.可继续办理 ? '继续办理' : '回查' }}</button>
+          </td>
+        </tr>
+        <tr v-if="!events.length">
+          <td colspan="9" class="empty-state">暂无待跟进事件，可按路线名称查找</td>
+        </tr>
+      </tbody>
+    </table></div>
+
+    <div v-else class="table-scroll"><table class="data-table">
       <thead>
         <tr>
           <th v-for="column in meta.fields" :key="column">{{ column }}</th>
@@ -82,6 +139,16 @@
             <span v-else class="no-ref">—</span>
           </td>
           <td class="row-actions">
+            <template v-if="meta.key === 'patrol_record' || meta.key === 'threat_assessment'">
+              <button class="link" type="button" :data-testid="`detail-${row.id}`" @click="openReview(row)">详情回查</button>
+              <button
+                v-if="meta.key === 'patrol_record' && row.事件"
+                class="link"
+                type="button"
+                :data-testid="`followup-${row.id}`"
+                @click="openLinkedEvent(row)"
+              >待跟进</button>
+            </template>
             <button
               v-for="action in getAvailableActions(row)"
               :key="action"
@@ -144,8 +211,84 @@
       <button class="btn" @click="expandedRow = null">关闭</button>
     </div>
 
+    <FollowUpPanel
+      v-if="(meta.key === 'follow_up' || meta.key === 'patrol_record') && activeEvent"
+      :event="activeEvent"
+      :role="currentRole"
+      @close="activeEvent = null"
+      @changed="onFollowUpChanged"
+    />
+
+    <!-- 巡护详情回查：实际办结事实和待补证事项 -->
+    <div v-if="meta.key === 'patrol_record' && reviewDetail" class="ref-panel" data-testid="patrol-review">
+      <h4>巡护回查</h4>
+      <p>
+        事件 {{ reviewDetail.event?.事件编号 }} · 区段 {{ reviewDetail.event?.区段 }} ·
+        巡护人员 {{ reviewDetail.巡护人员 || '—' }} ·
+        {{ reviewDetail.event?.报告已更新 ? '报告已更新' : '报告未更新' }}
+      </p>
+      <h5>封控事实</h5>
+      <ul>
+        <li v-for="seg in reviewDetail.封控事实 ?? []" :key="seg.id">
+          {{ seg.名称 }}：{{ seg.封控 }}，{{ seg.复核 }}，临时警示{{ seg.临时警示 }}
+        </li>
+      </ul>
+      <h5>已采纳处置</h5>
+      <ul v-if="(reviewDetail.采用材料 ?? []).length">
+        <li v-for="adoption in reviewDetail.采用材料 ?? []" :key="adoption.id">
+          采用 #{{ adoption.id }} · 材料 #{{ adoption.材料 }} v{{ adoption.版本 }} ·
+          {{ adoption.量测 }} · 经手人 {{ adoption.经手人 }} · 区段 {{ adoption.区段 }}
+        </li>
+      </ul>
+      <p v-else class="empty-state">尚无已采纳处置</p>
+      <h5>待补证事项</h5>
+      <ul>
+        <li v-for="item in reviewDetail.待补证事项 ?? []" :key="item">{{ item }}</li>
+        <li v-if="!(reviewDetail.待补证事项 ?? []).length">无待补证事项</li>
+      </ul>
+      <button class="btn" type="button" @click="closeReview">关闭回查</button>
+    </div>
+
+    <!-- 威胁评估详情回查 + 按实际区段确认临时警示 -->
+    <div v-if="meta.key === 'threat_assessment' && reviewDetail" class="ref-panel" data-testid="assessment-review">
+      <h4>评估回查</h4>
+      <p>
+        事件 {{ reviewDetail.event?.事件编号 }} · {{ reviewDetail.报告已更新 ? '报告已更新' : '报告未更新' }}
+      </p>
+      <h5>已采纳处置</h5>
+      <ul v-if="(reviewDetail.采用记录 ?? []).length">
+        <li v-for="adoption in reviewDetail.采用记录 ?? []" :key="adoption.id">
+          采用 #{{ adoption.id }} · 材料 #{{ adoption.材料 }} v{{ adoption.版本 }} ·
+          {{ adoption.量测 }} · 经手人 {{ adoption.经手人 }} · 区段 {{ adoption.区段 }}
+        </li>
+      </ul>
+      <p v-else class="empty-state">本评估尚未采用任何处置</p>
+      <h5>待补证事项</h5>
+      <ul>
+        <li v-for="item in reviewDetail.待补证事项 ?? []" :key="item">{{ item }}</li>
+        <li v-if="!(reviewDetail.待补证事项 ?? []).length">无待补证事项</li>
+      </ul>
+      <div class="review-row">
+        <select v-model="warningSegment" aria-label="选择要确认临时警示的区段" data-testid="warning-segment">
+          <option value="">选择区段</option>
+          <option v-for="seg in (reviewDetail.event?.区段明细 ?? [])" :key="seg.id" :value="seg.id">
+            {{ seg.名称 }}
+          </option>
+        </select>
+        <button
+          class="btn"
+          type="button"
+          data-testid="confirm-warning"
+          :disabled="!warningSegment || !reviewDetail.event"
+          @click="confirmWarning"
+        >确认临时警示</button>
+      </div>
+      <p v-if="warningMessage" class="error-text" data-testid="warning-message">{{ warningMessage }}</p>
+      <button class="btn" type="button" @click="closeReview">关闭回查</button>
+    </div>
+
     <footer class="page-foot">
-      <span>共 {{ total }} 条{{ meta.name }}记录</span>
+      <span>共 {{ meta.key === 'follow_up' ? eventTotal : total }} 条{{ meta.name }}记录</span>
       <span v-if="errorMessage" class="error-text">{{ errorMessage }}</span>
     </footer>
   </section>
@@ -153,6 +296,7 @@
 
 <script setup lang="ts">
 import { availableRoles, useWorkbench } from '@/composables/useWorkbench'
+import FollowUpPanel from '@/views/FollowUpPanel.vue'
 
 const props = defineProps<{ moduleKey: string }>()
 const {
@@ -161,6 +305,9 @@ const {
   stats, statusSummary, getRowRefs, toggleRowRefs, getAvailableActions,
   isWarnAction, isActionDisabled, onFieldChange, resetFilters, exportRows,
   openCreate, submitCreate, runAction,
+  events, eventTotal, activeEvent, openEvent, reload, onFollowUpChanged,
+  reviewDetail, warningSegment, warningMessage, openReview, closeReview,
+  openLinkedEvent, confirmWarning,
 } = useWorkbench(() => props.moduleKey)
 </script>
 
@@ -207,7 +354,7 @@ const {
 .status-badge.status-待填写, .status-badge.status-待整理, .status-badge.status-待评估,
 .status-badge.status-待更新, .status-badge.status-待补充, .status-badge.status-待标注,
 .status-badge.status-待复核, .status-badge.status-待分析, .status-badge.status-待立项,
-.status-badge.status-待绘制 {
+.status-badge.status-待绘制, .status-badge.status-办理中 {
   background: #fef3c7; color: #92400e;
 }
 .status-badge.status-异常数据, .status-badge.status-需复查, .status-badge.status-需重查,
@@ -215,8 +362,19 @@ const {
 .status-badge.status-待更新 {
   background: #fee2e2; color: #991b1b;
 }
+.status-badge.status-已办结 { background: #dcfce7; color: #166534; }
 .row-abnormal { background: #fff5f5; }
 .row-pending { background: #fffbeb; }
+.review-row { display: flex; gap: 8px; align-items: center; margin: 8px 0; }
+.review-row select { padding: 6px 8px; border: 1px solid #9eafa4; border-radius: 6px; }
+.tag-history {
+  margin-left: 4px;
+  font-size: 11px;
+  color: #94a3b8;
+  border: 1px solid #cbd5e1;
+  border-radius: 4px;
+  padding: 0 4px;
+}
 .cross-refs { min-width: 6em; }
 .ref-count {
   color: #1f6feb;

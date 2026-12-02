@@ -53,6 +53,7 @@ const navItems = [
   { label: "救护记录", path: "/rescue_record" },
   { label: "遗传样本", path: "/genetic_sample" },
   { label: "巡护记录", path: "/patrol_record" },
+  { label: "待跟进处置", path: "/follow_up" },
   { label: "影像档案", path: "/photo_archive" },
   { label: "研究成果", path: "/research_output" },
   { label: "威胁评估", path: "/threat_assessment" },
